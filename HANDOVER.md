@@ -102,3 +102,39 @@ ls /root/workspace/bmd_head.bin      # BMD 样本头
 - NDK clang 是 x86_64，arm64 proot 无法 exec 子进程
 - Grafana: LSPosed 模块改完要重启目标 App
 - 步步高 `bfcbehavior` 包不能禁，否则视频 App 报"无网络"
+
+---
+
+## 2026-12-09 晚 更新
+
+### 已打通：GitHub Actions 编译链路
+- 仓库 `github.com/bodibeike/bbk-bmd`
+- push 到 main → Actions 自动编译（约 1.5 分钟）
+- 产物自动推到 `dist` 分支（不需要 token）
+- 拉产物：`git clone -b dist --depth 1 git@github.com:bodibeike/bbk-bmd.git dist-get`
+
+### 待解决：bmddec 段错误
+```
+./bmddec2 sample_bmd.bin out.bin
+Segmentation fault (core dumped)
+```
+- 动态链接版本能跑起来（静态版报 TLS 对齐错误，已弃用）
+- 崩在 dlopen 或 BMD_ParseMp3EncryInfo
+- **最可能原因：ctx 结构体大小/布局不对**
+- 下一步：给 ctx 开大点（如 0x1000）、加 setvbuf 关闭 stdout 缓冲、
+  在每个调用前后加 fprintf(stderr) 定位崩在哪一步
+
+### 关键文件位置
+```
+/root/workspace/bbk-bmd/          # GitHub 工程（含 workflow）
+/root/workspace/dist-get/         # 最新产物（bmddec + .so + sample）
+/root/workspace/bbk_dec.so        # 解密库副本
+/data/local/tmp/bmddec2           # 设备上的可执行
+/data/local/tmp/sample_bmd.bin    # 测试样本
+/data/local/tmp/libbbk_decryptblmbmd.so
+```
+
+### 环境备忘
+- SSH key: `/root/.ssh/gh_a6`（GitHub 已配好，用户 bodibeike）
+- 手机 root: `/data/local/tmp/cmdskt "命令"`
+- 代理：FlClash 7890 端口（全局模式时才通）
