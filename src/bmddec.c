@@ -80,12 +80,22 @@ int main(int argc, char **argv) {
     fprintf(stderr, "[3] parse -> %d  hdr16=%02x%02x%02x%02x hdr20=%02x%02x%02x%02x title=%.32s\n",
             r, hdr[16], hdr[17], hdr[18], hdr[19], hdr[20], hdr[21], hdr[22], hdr[23],
             (char *)hdr + 0x18);
-    fprintf(stderr, "    ctx: seed=%02x%02x%02x%02x key0=%02x%02x%02x%02x runlen=%d pos=%d\n",
-            *(unsigned char *)((char *)ctx + 0), *(unsigned char *)((char *)ctx + 1),
-            *(unsigned char *)((char *)ctx + 2), *(unsigned char *)((char *)ctx + 3),
-            *(unsigned char *)((char *)ctx + 0x24), *(unsigned char *)((char *)ctx + 0x25),
-            *(unsigned char *)((char *)ctx + 0x26), *(unsigned char *)((char *)ctx + 0x27),
-            *(unsigned char *)((char *)ctx + 0x44), *(unsigned char *)((char *)ctx + 0x45));
+    {
+        unsigned char *p = (unsigned char *)ctx;
+        int i;
+        fprintf(stderr, "    ctx dump:\n");
+        for (i = 0; i < 0x70; i += 16) {
+            int k;
+            fprintf(stderr, "      %02x:", i);
+            for (k = 0; k < 16; k++) fprintf(stderr, " %02x", p[i+k]);
+            fprintf(stderr, "  ");
+            for (k = 0; k < 16; k++) {
+                unsigned char c = p[i+k];
+                fputc((c >= 32 && c < 127) ? c : '.', stderr);
+            }
+            fprintf(stderr, "\n");
+        }
+    }
     if (r == 0) { fprintf(stderr, "parse returned 0 (unexpected) -- continue anyway\n"); }
 
     fprintf(stderr, "    dat_len=%llu lrc_len=%llu end=%llu dataoff=%llu pos=%llu\n",
