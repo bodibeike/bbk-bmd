@@ -33,8 +33,8 @@ static int hits[NPATS];
 static const char *dump_dir = NULL;
 static int dumped = 0;
 #define DUMP_MAX 3
-#define DUMP_SIZE (4L*1024*1024)
-#define DUMP_BACK (256L*1024)
+#define DUMP_SIZE (8L*1024*1024)
+#define DUMP_BACK (1024L*1024)
 
 int main(int argc, char **argv) {
     int pid, min_kb = 64;
@@ -94,8 +94,15 @@ int main(int argc, char **argv) {
                         }
                         hits[p]++;
                         /* 命中 SPS / IDR 时立刻落盘（内存随时会被复用，必须当场抓） */
+                        int real_sps = 0;
+                        if (p == 0 && i + 5 < n) {
+                            unsigned char prof = buf[i + 5];
+                            real_sps = (prof==0x42||prof==0x4d||prof==0x64||
+                                        prof==0x6e||prof==0x58||prof==0x7a||
+                                        prof==0xf4||prof==0x0f||prof==0x2c);
+                        }
                         if (dump_dir && dumped < DUMP_MAX &&
-                            (p == 0 || p == 2)) {
+                            (real_sps || p == 2)) {
                             unsigned long hit_addr = a + done + (unsigned long)i;
                             unsigned long start = hit_addr > (unsigned long)DUMP_BACK
                                 ? hit_addr - (unsigned long)DUMP_BACK : 0;
