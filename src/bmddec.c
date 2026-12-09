@@ -72,8 +72,12 @@ int main(int argc, char **argv) {
     unsigned char hdr[0x400];
     memset(hdr, 0, sizeof hdr);
 
-    fprintf(stderr, "[4] calling BMD_ParseMp3EncryInfo(fp=%p, buf=%p, ctx=%p)\n",
-            (void*)fp, hdr, (void*)&ctx);
+    /* ctx+0x88 需要调用方预先填入缓冲区指针（反汇编 1d08 / 1b00 用） */
+    unsigned char iobuf[0x20000];
+    memset(iobuf, 0, sizeof iobuf);
+    *(void **)(ctx.raw + 0x88) = iobuf;
+    fprintf(stderr, "[4] calling BMD_ParseMp3EncryInfo(fp=%p, buf=%p, ctx=%p) iobuf=%p\n",
+            (void*)fp, hdr, (void*)&ctx, iobuf);
     int r = p_parse(fp, hdr, &ctx);
     fprintf(stderr, "[4] returned %d\n", r);
     fprintf(stderr, "[4] hdr: %02x%02x%02x%02x %02x%02x%02x%02x\n",
