@@ -25,6 +25,7 @@ jobs:
           $CC -O2 -o devfwd src/devfwd.c
           $CC -O2 -o bmdio src/bmdio.c -ldl
           $CC -O2 -o ffprobe2 src/ffprobe2.c -ldl
+          $CC -O2 -o bmdscan src/bmdscan.c -ldl
           file bmddec devfwd || true
           ls -lh bmddec devfwd
 
@@ -35,6 +36,7 @@ jobs:
           cp devfwd /tmp/dist/
           cp bmdio /tmp/dist/
           cp ffprobe2 /tmp/dist/
+          cp bmdscan /tmp/dist/
           cp lib/libbbk_decryptblmbmd.so /tmp/dist/
           cp sample_bmd.bin /tmp/dist/ 2>/dev/null || true
           cd /tmp/dist
