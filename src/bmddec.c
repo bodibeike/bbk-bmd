@@ -99,7 +99,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "[8] start read loop\n");
     while (done < len) {
         int want = (int)((len - done) > (long)sizeof buf ? sizeof buf : (len - done));
-        int n = p_read(&ctx, &io, want, NULL);
+        int n = (int)p_read(&ctx, &io, buf, want);
         if (n <= 0) { fprintf(stderr, "[8] read stop at %ld (n=%d)\n", done, n); break; }
         fwrite(buf, 1, n, out);
         done += n;
