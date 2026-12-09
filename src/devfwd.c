@@ -1,8 +1,11 @@
 /*
  * devfwd - TCP(loopback) -> Android abstract unix socket 转发
  *
- * 用法: devfwd <tcp_port> <abstract_socket_name>
- *   例: devfwd 9222 webview_devtools_remote_20523
+ * 用法: devfwd <tcp_port> <abstract_socket_name> [drop_uid]
+ *   例: devfwd 9222 webview_devtools_remote_20523 10187
+ *
+ * 第 3 个可选参数是降权目标 uid：某些 app 私有 abstract socket
+ * （如 webview_devtools_remote_<pid>）只接受同 uid 或 shell 的连接。
  *
  * Android 的 abstract socket 名字以 '\0' 开头，不对应文件系统路径，
  * 所以只能用 socket API 连，没法用 socat 之类的文件式转发。
@@ -80,6 +83,14 @@ int main(int argc, char **argv) {
     if (listen(ls, 16) < 0) { perror("listen"); return 4; }
 
     fprintf(stderr, "devfwd: 127.0.0.1:%d -> @%s\n", port, name);
+
+    if (argc >= 4) {
+        int uid = atoi(argv[3]);
+        if (setgid((gid_t)uid) < 0) perror("devfwd: setgid");
+        if (setuid((uid_t)uid) < 0) perror("devfwd: setuid");
+        fprintf(stderr, "devfwd: dropped to uid=%d gid=%d\n", (int)getuid(), (int)getgid());
+    }
+
     fprintf(stderr, "devfwd: ready\n");
 
     for (;;) {
