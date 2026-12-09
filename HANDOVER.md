@@ -138,3 +138,126 @@ Segmentation fault (core dumped)
 - SSH key: `/root/.ssh/gh_a6`（GitHub 已配好，用户 bodibeike）
 - 手机 root: `/data/local/tmp/cmdskt "命令"`
 - 代理：FlClash 7890 端口（全局模式时才通）
+
+---
+
+## 2026-12-09 深夜 更新（重大进展）
+
+### 1. 段错误已彻底解决 —— 根因是调用约定错了
+```c
+int  BMD_ParseMp3EncryInfo(FILE *fp, void *hdr, void *ctx);
+int  BMD_fReadMp3Data(void *ctx, FILE *fp, void *buf, int n);   // ← 第2参是文件，第3参才是缓冲
+```
+老代码 `p_read(&ctx, &io, want, NULL)` 把 `&io` 当输出缓冲、长度传 0，
+库拿 `&io` 当 FILE* 去 fseek，`ldr x8,[x0,#88]` 读到 8 个空格 → SIGSEGV。
+core dump 里 PC=`fseeko64+0x20`，返回地址 `lib+0x1c44`，已确认。
+
+### 2. 本机即可调试 Android 二进制（重要！）
+- `/system/lib64` 全套 bionic 都在（libc.so/libc++.so/libbbk_decryptblmbmd.so）
+- `./bmddec` 直接跑，无需设备
+- `apt-get install gdb` 可用，能直接分析 core
+- 构建仍走 GitHub Actions（NDK clang 是 x86_64，本机跑不了）
+
+### 3. ctx 布局（实测 dump 确认）
+```
++0x00 seed3(4B,已 ROR3)   +0x04 title^seed3 (32B, 就地异或，作为 key 源)
++0x24 key[32] (由 read 用 ctx+4 ^ xor_chars[run_idx] 生成)
++0x44 run_len  +0x45 pos
++0x50 lrc_len  +0x58 dat_len  +0x60 end  +0x68 data_off(0x220)
++0x70 xor_idx  +0x78 run_idx  +0x80 filepos  +0x88 base  +0x98 use_io 标志
+```
+- key 表：run_len_array@0x6000(128B,和=3061)，xor_chars@0x6080 每 2 字节取一个(8192B)
+- `use_io==0` 走 FILE* 分支（推荐）；`!=0` 才用 `[rd(io,buf,1,len)][seek(io,off,0)]` 回调
+- parse 返回值实测是 0（不是 1/2），别拿它判断成败
+
+### 4. 交叉验证：工作区 bbk-extract/ 是权威参考
+`gcc -O2 -o bmdx2 bmdx2.c bmdkey.c blmkey.c` → 和官方 .so **逐字节一致**。
+```
+lrc_len = hdr[0x10..0x14]   dat_len = hdr[0x14..0x18]
+lrc 从 0x220 起，dat 从 0x220+lrc_len 起
+```
+bbk-extract/main.c 原版跑 GBK 文件名会段错误（可以不管，bmdx2.c 已剥离该逻辑）。
+
+### 5. 仍然卡住：解密结果不是可播容器
+```
+28 00 00 00 45 66 69 66 ...(9 个不同视频完全相同的 40 字节头)
++ 完整可读的 x264 SEI(options: cabac=1 ... bitrate=700 keyint=25)
+但全文 ftyp/moov/mdat 各 0 次，ffprobe 不认
+```
+已排除：title 处理（穷举 3 万+ 组合）、分块漂移、AVCC、Annex-B、lrc/dat 搞反。
+**下一步：需要原版 vtraining APK（反编译看调用点）或设备 root 通道（frida hook 播放器写的临时文件）。**
+
+### 关键产物
+```
+/root/workspace/bbk-bmd/            修好的驱动（src/bmddec.c）+ Actions 工作流
+/root/workspace/bbk-extract/bmdx2.c 纯用户态解码器（不依赖设备库）
+/root/workspace/full_dec.bin        168MB 那个视频的解密结果
+/tmp/ref01.bin                      65MB 那段（有 x264 明文）
+```
+
+## 2026-12-09 18:15 最新
+
+### 调库最优状态（已达）
+```
+[2] parse/len/read/tell/seek 全部 dlsym 成功
+[4] BMD_ParseMp3EncryInfo(fp, hdr, ctx) -> 0
+    hdr: 45454242 4b424d44      ← "EEBB" "KBMD"  正确
+[6] BMD_GetMp3DataLen(ctx) -> 65418691   ← 与文件大小吻合
+[8] p_read(ctx, &io, len, NULL) -> Segmentation fault
+```
+
+### 已排除
+- ❌ 预先设置 ctx+0x88（会让 parse 返回 1、hdr 全 0、datalen=0，结构被破坏）
+- ❌ 静态链接（Bionic TLS 对齐报错）
+- ❌ 直接用 FILE* 当第二参数
+
+### 下一步（冷启动从这里开始）
+`BMD_fReadMp3Data` 的四个参数：`(ctx, io_struct, len, flag)`
+- x0=ctx ✅ 确定
+- x1=io_struct：布局 `[+0]=read(buf,1,len,self)` `[+8]=seek(self,ptr)`，**但回调签名可能不对**
+- x2=len ✅ 应该对
+- x3=flag：**完全未知**，试过 NULL 会崩
+
+**建议下一步**：反汇编 `0x1b00` 附近，确认 `blr x3` 到底调用 io 的哪个成员、
+以及 x1 传的是 `buf+offset` 还是别的。用 `objdump -d` 或 capstone 看
+`bbk_dec.so` 偏移 `0x1ab8..0x1c10`。
+
+## 2026-12-09 18:18 最终状态
+
+### 调库现状（最优）
+```
+[2] dlsym 全部成功: parse / len / read / tell / seek
+[4] BMD_ParseMp3EncryInfo(fp, hdr, ctx) -> 0     ← 返回 0（疑似失败码，成功应为 1 或 2）
+    hdr: 45454242 4b424d44  =  "EEBB" "KBMD"     ← 头部读对了
+[5] BMD_fTellMp3File(ctx) -> 0
+[6] BMD_GetMp3DataLen(ctx) -> 65418691           ← 正确
+[8] BMD_fReadMp3Data(ctx, &io, buf, len) -> Segmentation fault
+```
+
+### 参数签名（反汇编 0x1ab8 确认）
+```c
+int BMD_fReadMp3Data(void *ctx, void *io, void *buf, int len);
+// 内部: x0=ctx, x1=io, x2=buf(输出), x3=len
+// io 结构: [+0]=func0(buf,1,len,io)  [+8]=func1(io, buf+offset)
+```
+
+### 崩溃根因（推测）
+`1aec: ldr x4, [x19, #0x88]` → `ctx->buf`，`1b00: add x1, x4, x1` → `buf + offset`。
+若 `ctx+0x88 == NULL`，则 `x1 = offset`（野指针），`func1` 访问即崩。
+
+但**手动设置 ctx+0x88 会让 Parse 返回 1、hdr 全 0、datalen=0**（结构被破坏）。
+
+→ 说明 ctx 的**前 0x88 字节是 Parse 的输入参数区**，0x88 之后才是输出区。
+   我 memset 全 0 可能就缺了某个前置字段。
+
+### 下一步（新会话从这里开始）
+1. 反汇编 `BMD_ParseMp3EncryInfo` 的 `0x1d00~0x1d10`，看它读 ctx 的哪些偏移作为**输入**
+   （已知读 `[ctx+0x98]`、`[ctx+0x88]`、`[ctx+0x80]`）
+2. 确认 `[ctx+0x98]` 的含义 —— 若它是 FILE* 或回调，需要先填
+3. 或者换个思路：**不调 Parse，手动填 ctx**（title/run_len/lrc_len/dat_len 都能从文件头算）
+
+### 环境（都已就绪）
+- 设备可执行: `/data/local/tmp/bmd5`
+- 样本: `/data/local/tmp/sample_bmd.bin`
+- 库: `/data/local/tmp/libbbk_decryptblmbmd.so`
+- GitHub: push → 2 分钟自动构建 → `git clone -b dist` 拉产物
