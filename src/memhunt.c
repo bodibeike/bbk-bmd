@@ -30,6 +30,11 @@ static const struct { const char *name; unsigned char pat[8]; int len; } PATS[] 
 #define NPATS (int)(sizeof(PATS)/sizeof(PATS[0]))
 
 static int hits[NPATS];
+static const char *dump_dir = NULL;
+static int dumped = 0;
+#define DUMP_MAX 3
+#define DUMP_SIZE (4L*1024*1024)
+#define DUMP_BACK (256L*1024)
 
 int main(int argc, char **argv) {
     int pid, min_kb = 64;
@@ -41,6 +46,7 @@ int main(int argc, char **argv) {
     if (argc < 2) { fprintf(stderr, "usage: %s <pid> [min_seg_kb]\n", argv[0]); return 1; }
     pid = atoi(argv[1]);
     if (argc > 2) min_kb = atoi(argv[2]);
+    if (argc > 3) dump_dir = argv[3];
 
     if (ptrace(PTRACE_ATTACH, pid, 0, 0) < 0) { perror("PTRACE_ATTACH"); return 2; }
     waitpid(pid, NULL, 0);
@@ -87,6 +93,31 @@ int main(int argc, char **argv) {
                             printf("\n");
                         }
                         hits[p]++;
+                        /* 命中 SPS / IDR 时立刻落盘（内存随时会被复用，必须当场抓） */
+                        if (dump_dir && dumped < DUMP_MAX &&
+                            (p == 0 || p == 2)) {
+                            unsigned long hit_addr = a + done + (unsigned long)i;
+                            unsigned long start = hit_addr > (unsigned long)DUMP_BACK
+                                ? hit_addr - (unsigned long)DUMP_BACK : 0;
+                            long want = DUMP_SIZE;
+                            if (start + want > b) want = (long)(b - start);
+                            char fn[256];
+                            snprintf(fn, sizeof fn, "%s/sps_%d_%08lx.bin", dump_dir, dumped, hit_addr);
+                            int fd = open(fn, O_WRONLY|O_CREAT|O_TRUNC, 0644);
+                            if (fd >= 0) {
+                                long got = 0;
+                                while (got < want) {
+                                    size_t chunk = (size_t)((want - got) > (1<<20) ? (1<<20) : (want - got));
+                                    ssize_t r = pread(mfd, buf, chunk, (off_t)(start + got));
+                                    if (r <= 0) break;
+                                    if (write(fd, buf, r) != r) break;
+                                    got += r;
+                                }
+                                close(fd);
+                                printf("  DUMP %s (%ld bytes)\n", fn, got);
+                                dumped++;
+                            }
+                        }
                     }
                 }
             }
