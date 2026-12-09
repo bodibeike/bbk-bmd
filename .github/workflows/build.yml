@@ -22,13 +22,15 @@ jobs:
         run: |
           CC=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang
           $CC -O2 -o bmddec src/bmddec.c -ldl
-          file bmddec || true
-          ls -lh bmddec
+          $CC -O2 -o devfwd src/devfwd.c
+          file bmddec devfwd || true
+          ls -lh bmddec devfwd
 
       - name: Publish to dist branch
         run: |
           mkdir -p /tmp/dist
           cp bmddec /tmp/dist/
+          cp devfwd /tmp/dist/
           cp lib/libbbk_decryptblmbmd.so /tmp/dist/
           cp sample_bmd.bin /tmp/dist/ 2>/dev/null || true
           cd /tmp/dist
