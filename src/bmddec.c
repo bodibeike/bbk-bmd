@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <dlfcn.h>
+#include <stdint.h>
 
 #define CTX_SIZE 0x200
 #define DATA_OFF 0x220
@@ -68,10 +69,24 @@ int main(int argc, char **argv) {
     void *ctx = ctx_new();
     unsigned char *hdr = calloc(1, 0x400);
 
+    Dl_info di; memset(&di, 0, sizeof di);
+    if (dladdr((void *)p_parse, &di) && di.dli_fbase)
+        fprintf(stderr, "[2b] lib base=%p  parse off=0x%lx len off=0x%lx read off=0x%lx\n",
+                di.dli_fbase, (unsigned long)((char *)p_parse - (char *)di.dli_fbase),
+                (unsigned long)((char *)p_len - (char *)di.dli_fbase),
+                (unsigned long)((char *)p_read - (char *)di.dli_fbase));
+
     int r = p_parse(fp, hdr, ctx);
-    fprintf(stderr, "[3] parse -> %d  magic=%02x%02x%02x%02x title=%.32s\n",
-            r, hdr[0], hdr[1], hdr[2], hdr[3], (char *)hdr + 0x18);
-    if (r != 1) { fprintf(stderr, "parse failed\n"); return 5; }
+    fprintf(stderr, "[3] parse -> %d  hdr16=%02x%02x%02x%02x hdr20=%02x%02x%02x%02x title=%.32s\n",
+            r, hdr[16], hdr[17], hdr[18], hdr[19], hdr[20], hdr[21], hdr[22], hdr[23],
+            (char *)hdr + 0x18);
+    fprintf(stderr, "    ctx: seed=%02x%02x%02x%02x key0=%02x%02x%02x%02x runlen=%d pos=%d\n",
+            *(unsigned char *)((char *)ctx + 0), *(unsigned char *)((char *)ctx + 1),
+            *(unsigned char *)((char *)ctx + 2), *(unsigned char *)((char *)ctx + 3),
+            *(unsigned char *)((char *)ctx + 0x24), *(unsigned char *)((char *)ctx + 0x25),
+            *(unsigned char *)((char *)ctx + 0x26), *(unsigned char *)((char *)ctx + 0x27),
+            *(unsigned char *)((char *)ctx + 0x44), *(unsigned char *)((char *)ctx + 0x45));
+    if (r == 0) { fprintf(stderr, "parse returned 0 (unexpected) -- continue anyway\n"); }
 
     fprintf(stderr, "    dat_len=%llu lrc_len=%llu end=%llu dataoff=%llu pos=%llu\n",
             C64(ctx, 0x50), C64(ctx, 0x58), C64(ctx, 0x60), C64(ctx, 0x68), C64(ctx, 0x80));
