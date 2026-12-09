@@ -261,3 +261,167 @@ int BMD_fReadMp3Data(void *ctx, void *io, void *buf, int len);
 - 样本: `/data/local/tmp/sample_bmd.bin`
 - 库: `/data/local/tmp/libbbk_decryptblmbmd.so`
 - GitHub: push → 2 分钟自动构建 → `git clone -b dist` 拉产物
+
+---
+
+## 2026-12-09 18:25 关键转折：App 播放根本不走解密库！
+
+### 实测证据（本机 root，Permissive）
+1. 让 App 真实播放《初中物理基础·物理应该这样学》（界面上 06:06/24:13 正常走），
+   同时读 `/proc/26766/maps`：
+   - `grep -c BlmBmd /proc/26766/maps` = **0**
+   - `grep -ci ijk    /proc/26766/maps` = **0**
+   - `/data/app` 下唯一映射的库是 **libwebviewchromium.so**
+   ⇒ 播放进程既没加载 ijk 播放器，也没加载 BMD 解密库。
+
+2. 抓包（tcpdump，全端口）：流量被 FlClash(com.follow.clash, pid 7995) 的 tun
+   接管（198.18.0.1 / 198.18.0.6），看不到真实 URL；HTTP 只有广告 SDK。
+   大流量连接：36.150.244.216:443（1MB）
+
+3. API 的 `videoUrl` 是**动态的**：同一节课两次请求返回不同 hash
+   （`889560cb….mp4` → `395667e3….avi`）。
+   新 URL 下载 28MB 完整解密后，头部结构变了（出现 ` fex`、时间戳、`77 78 fb 56` 等字段），
+   但仍无 ftyp/moov/RIFF/AVI，ffprobe 依旧不认。
+
+### 结论（推翻之前的假设）
+- BMD 解密链路本身是对的（官方库=第三方实现=逐字节一致），
+  但 `videoUrl` 指向的是**下载/缓存用的加密文件**，**不是 App 播放时用的源**。
+- App 播放走 **WebView(HTML5 video)** + 明文流，所以进程里根本不需要解密库。
+- 所以「解出来不是 mp4」是正常的——那本来就不是播放流。
+
+### 下一步（新方向）
+1. 拿 WebView 真正播放的 URL：
+   - Clash 内核 RESTful API（external-controller，默认 127.0.0.1:9090）
+     `/connections` 能看到域名和 URL；配置在 /data/data/com.follow.clash/
+   - 或 dump 主进程 dalvik-main space（ptracer 可用，已验证：
+     `ptracer 26766 12c00000 4000000 out.bin` 成功读出 64MB）
+2. 拿到明文 URL 后直接下载 → 转封装 → 任务就完成了
+3. 备选：API 其它接口（getVideoPlayUrl / 鉴权后返回明文地址）
+
+### 可用工具（本轮新增）
+- `mcp__phone__android_shell` → `/data/local/tmp/cmdskt "cmd"`（uid=0, cmd_services）
+  - **注意**：命令长度超过 ~140 字符会被截断！用符号链接缩短路径：
+    `ln -sfn /data/user/0/io.github.ccch1mneyyy.dsh_app/files/runtime/rootfs/root/workspace /data/local/tmp/w`
+  - 写进 rootfs 的文件默认 700 root:system，需在设备侧 `chmod 644` 才能在 proot 读
+- APK 里的库已提取：libBlmBmdDecryptor.so / libQPlayer.so（都在 /root/workspace）
+  - libBlmBmdDecryptor 与系统 libbbk_decryptblmbmd 的密钥表**完全相同**
+- tcpdump: /system/bin/tcpdump
+- ptracer: /data/local/tmp/ptracer（可用，能 attach）
+
+---
+
+## 2026-12-09 18:32 播放路径排查结论（重要否定结果）
+
+播放中（画面确实在动，截图存证）实测 `/proc/<pid>/maps`，三次不同时刻、两个不同进程（20523 / 26766）：
+```
+grep -c BlmBmd    /proc/$P/maps  → 0
+grep -c ijkffmpeg /proc/$P/maps  → 0
+/data/app 下唯一映射的库          → libwebviewchromium.so
+```
+⇒ App 播放视频时**不加载** `libBlmBmdDecryptor.so`，也**不加载** `libijkffmpeg.so`。
+
+已排除：
+- WebView 的 HTTP Cache：不存在（只有 GPUCache / SW CacheStorage）
+- Service Worker 缓存里的 JS 解密：搜 `EEBBK|BlmBmd|run_len` 全无
+- memfd 动态加载：只有系统 jit-cache 之类
+- 换 UA（Chrome / WebView / stagefright）请求 CDN：一律返回 `EEBBKBMD`
+- 所有课程包（4453/7960/8059/1599）的 videoUrl：全部 `videocdn.eebbk.net` + BMD
+- `video-csy.eebbk.net` 上的 .avi：同样是 BMD
+- `dumpsys media.extractor`：只有 APK 内 ogg 音频，无视频解封装记录
+
+⇒ 说明 BMD 的"播放期解密"发生在 WebView(chromium) 内部或某条尚未定位的路径，
+  我们抓不到；但 App 播放本身完全正常。
+
+### 已跑通的替代方案：录屏转标准 MP4
+```
+screenrecord --time-limit 8 --size 1280x720 --bit-rate 4000000 /data/local/tmp/rec.mp4
+```
+产物校验：`h264 / 1280x720 / 7.99s`，标准 MP4，iPhone 可直接播。
+→ /root/workspace/preview_720p.mp4
+
+**若继续追原始文件**：下一步应在播放时 dump WebView(chromium) 的堆找 `<video src=...>`，
+或 hook chromium 的 network service；也可试 `adb shell dumpsys webviewupdate`。
+**若要立刻可用**：脚本化录屏（逐集播放+录制+切片）即可整包导出。
+
+---
+
+## 2026-12-09 18:40 WebView DevTools 尝试（devfwd 已就绪，但被系统挡住）
+
+### 已做
+1. 写 `src/devfwd.c`（TCP loopback → Android abstract socket 转发），
+   Actions 编译成功，产物 `dist-get/devfwd`（8904B，arm64）。
+2. 设备上跑起来：
+   ```
+   /data/local/tmp/devfwd 9222 webview_devtools_remote_20523
+   devfwd: 127.0.0.1:9222 -> @webview_devtools_remote_20523
+   devfwd: ready
+   ```
+3. proot 侧 `socket.create_connection(("127.0.0.1",9222))` **能连上**（网络是通的！）
+4. 但 HTTP 请求收到 0 字节，devfwd 日志 `pipe up` → `pipe down` 瞬间成对出现
+
+### 阻断原因
+```
+getprop ro.debuggable → 0
+getprop ro.build.type → user
+```
+user 构建 + 非 debuggable：WebView 的 devtools 端点对
+`cmd_services` 域直接拒绝（连上即断，不是超时）。
+`/dev/a6_sext/su` 不支持切 uid（`su 2000 -c id` 无输出），
+所以也无法用 shell(2000) 或 app uid 去连。
+
+### 仍可尝试
+- 让 devfwd 内部 `setuid(<app uid>)` 再 connect（Chrome 可能只做 uid 检查）→ 需再编译一次
+- `resetprop ro.debuggable 1`（风险：可能触发启动校验，别在没备份时做）
+- 放弃该路，走录屏（已验证可行，见上一节 preview_720p.mp4）
+
+### 18:45 结论：WebView DevTools 这条路堵死
+- devfwd 加 `drop_uid` 后成功降权（`dropped to uid=10187 gid=10187`）
+- 再连 127.0.0.1:9222 请求 `/json/version`：**仍然 0 字节**
+⇒ 说明 Chrome 不是查 uid，是用 `SO_PEERSEC` 查 **SELinux 域**。
+  我们只能是 `u:r:cmd_services:s0`，而它要的是 `u:r:shell:s0` 或 app 域。
+  改域 = 改系统策略 = 需要重新签名 boot，**本机没解 BL + 有 AVB/RSA 校验，做不了**。
+⇒ **该方案放弃**（`resetprop ro.debuggable 1` 同样不可行：需重启，重启丢临时 root）。
+
+### 最终路线
+录屏（`screenrecord`）已验证产出标准 720p H.264 MP4，是当前唯一稳定可交付路径。
+
+---
+
+## 2026-12-09 18:45 关键发现（播放路径）
+
+### 播放走 WebView，不是 ijk
+- 播放中实测 `/proc/pid/maps`：`BlmBmd`=0、`ijkffmpeg`=0
+- 唯一映射的库是 `libwebviewchromium.so`
+- 但 Java 层 hook 到 `IjkMediaPlayer.start()` —— 说明 ijk 只是个壳
+
+### WebView DevTools 路径已排除
+- socket 存在：`@webview_devtools_remote_<pid>`
+- 但连上后 `/json/version` 返回 0 字节
+- 加 `drop_uid` 降到 uid=10187 后仍然 0 字节
+- **根因：Chrome 用 `SO_PEERSEC`（SELinux 域）判断，不是 uid**
+- 我们只有 `u:r:cmd_services:s0`，它要 `u:r:shell:s0` 或 App 自己的域
+- 改域需改系统策略，设备未解 BL + AVB 校验 → **不可行**
+- `resetprop ro.debuggable 1` 也不行（需重启，重启丢 root）
+- **devfwd 转发器本身是好的**（源码 `src/devfwd.c`），换可调试设备可直接用
+
+### 解析 Efif 容器的 JS 在 APK 的 assets 里
+- App 运行时目录**没有任何** js/html/wasm（已 find 确认）
+- WebView 缓存只有 GPUCache / SW CacheStorage，无解密逻辑
+- → JS 打包在 APK `assets/`，被 **BPK 加密**包着
+
+### 下一步两条（都没做完）
+1. **解 BPK 拿 JS**：装 [bpk-converter](https://github.com/wuhua114514/bpk-converter) → 转 APK → 解包 → 在 assets 里找解析 `Efif` 的 JS
+2. **抓 video.src**：播放时扫进程内存找 `blob:http` 或 `videocdn`
+   - 有 `blob:` → JS 内部解密，明文在内存
+   - 有 `http://videocdn` → 直接播原始 URL
+
+### 整体链路（已确认部分）
+```
+BMD 加密文件
+  ↓ 解密（算法 100% 确认，官方库+第三方一致）
+Efif 自定义容器（40 字节头: size=40 + "Efif" + " WZY" + ... .avc58.18.100）
+  ↓ 解析（JS，位置未知 ← 唯一缺口）
+H.264 码流
+  ↓
+WebView <video> 播放
+```
