@@ -21,7 +21,7 @@ jobs:
       - name: Build arm64 executable
         run: |
           CC=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang
-          $CC -O2 -static -o bmddec src/bmddec.c -ldl
+          $CC -O2 -o bmddec src/bmddec.c -ldl
           file bmddec || true
           ls -lh bmddec
 
