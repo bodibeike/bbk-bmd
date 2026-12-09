@@ -8,6 +8,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -23,17 +25,16 @@ jobs:
           file bmddec || true
           ls -lh bmddec
 
-      - name: Package
+      - name: Publish to dist branch
         run: |
-          mkdir -p out
-          cp bmddec out/
-          cp lib/libbbk_decryptblmbmd.so out/
-          cp sample_bmd.bin out/ 2>/dev/null || true
-          cd out && zip -r ../bbk-bmd-tools.zip . && cd ..
-          ls -lh bbk-bmd-tools.zip
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bbk-bmd-tools
-          path: bbk-bmd-tools.zip
-          retention-days: 90
+          mkdir -p /tmp/dist
+          cp bmddec /tmp/dist/
+          cp lib/libbbk_decryptblmbmd.so /tmp/dist/
+          cp sample_bmd.bin /tmp/dist/ 2>/dev/null || true
+          cd /tmp/dist
+          git init -q
+          git config user.email "actions@github.com"
+          git config user.name "actions"
+          git add -A
+          git commit -q -m "dist: bmddec build"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" HEAD:dist
