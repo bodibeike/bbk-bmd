@@ -13,7 +13,7 @@
 
 typedef int  (*fn_parse)(FILE *, void *, void *);
 typedef long (*fn_datalen)(void *);
-typedef int  (*fn_read)(void *, void *, int, void *);
+typedef int  (*fn_read)(void *ctx, void *io, void *buf, int len);
 typedef long (*fn_tell)(void *);
 typedef int  (*fn_seek)(void *, long, int);
 
